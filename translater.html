@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文本机翻</title>
+    <style>
+        table {
+            border-collapse: collapse;
+            width: 100%;
+        }
+        th, td {
+            border: 1px solid black;
+            padding: 8px;
+            text-align: left;
+        }
+    </style>
+    <!-- 引入 CryptoJS 库 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+</head>
+<body>
+    <h1>文本机翻</h1>
+    <button onclick="fillTableFromClipboard()">从粘贴板填充表格</button>
+    <br>
+    <div id="editableTableContainer"></div>
+    <br>
+    <button onclick="translateFirstColumn()">翻译第一列内容</button>
+    <br>
+    <br>
+    <button onclick="showConcatenatedContent()">复制表格内容到粘贴板</button>
+    <input type="checkbox" id="includeFirstColumnCheckbox">
+    <label for="includeFirstColumnCheckbox">包括第一列</label>
+
+    <script>
+        var languages = [
+            ["中文", "zh"],
+            ["中文（繁体）", "cht"],
+            ["英语", "en"],
+            ["西班牙语", "spa"],
+            ["日语", "jp"],
+            ["韩语", "kor"],
+            ["葡萄牙语", "pt"],
+            ["法语", "fra"],
+            ["俄语", "ru"],
+            ["德语", "de"],
+            ["波兰语", "pl"],
+            ["意大利语", "it"],
+        ];
+
+        function fillTableFromClipboard() {
+            navigator.clipboard.readText()
+                .then(text => {
+                    // 去除 \r 符号并拆分为行
+                    var dataRows = text.replace(/\r/g, '').split('\n');
+                    
+                    // 检查最后一行是否为空行，如果是则去除该行
+                    if (dataRows[dataRows.length - 1].trim() === '') {
+                        dataRows.pop();
+                    }
+                    
+                    var confirmFill = confirm("粘贴板中的内容如下：\n\n" + text + "\n\n是否根据此内容填充表格？");
+                    if (confirmFill) {
+                        createEditableTable(dataRows);
+                    }
+                })
+                .catch(err => {
+                    console.error('Failed to read clipboard contents: ', err);
+                });
+        }
+
+        function createEditableTable(dataRows) {
+            var numberOfColumns = languages.length; // 根据语言数组的大小确定表格的列数
+            var numberOfRows = dataRows.length; // 获取粘贴板数据行数确定表格的行数
+
+            // 构造表格
+            var tableHTML = '<table>';
+            tableHTML += '<tr>';
+            languages.forEach(function(language) {
+                tableHTML += '<th>' + language[0] + '</th>'; // 将数组中每个成员的第一个值作为表头填充到表格中
+            });
+            tableHTML += '</tr>';
+
+            for (var i = 0; i < numberOfRows; i++) {
+                tableHTML += '<tr>';
+                tableHTML += '<td contenteditable="true">' + dataRows[i] + '</td>';
+                for (var j = 0; j < numberOfColumns - 1; j++) {
+                    tableHTML += '<td contenteditable="true"></td>';
+                }
+                tableHTML += '</tr>';
+            }
+            tableHTML += '</table>';
+
+            // 显示表格
+            document.getElementById('editableTableContainer').innerHTML = tableHTML;
+        }
+
+        function translateFirstColumn() {
+            // 将第一列内容拼接成字符串，以\n连接
+            var firstColumnText = [];
+            var table = document.querySelector('table');
+            var rows = table.querySelectorAll('tr');
+            for (let i = 1; i < rows.length; i++) {
+                let row = rows[i];
+                var firstCell = row.querySelector('td');
+                firstColumnText.push(firstCell.textContent);
+            }
+            var textToTranslate = firstColumnText.join('\n');
+
+            // 当前使用的免费账号有QPS限制，设置一个定时器来发送不同语言的翻译请求（因为一次请求只能翻译一种语言）
+            // 理论上QPS===10的话，间隔100ms就够了，调试过程发现100ms还是容易导致第十一个请求被拒绝，毕竟定时器并不精确，所以需要适当增加一下时间间隔
+            var count = 0;
+            var interval = setInterval(function() {
+                if (count < languages.length - 1) {
+                    // https://api.fanyi.baidu.com/doc/21
+                    // 发送给百度翻译API进行翻译
+                    // 这里的App ID和App Key是商寒尽个人免费账号，每个月100万字免费额度，QPS10，单次请求汉字2000个以内
+                    var languageCode = languages[count + 1][1];
+                    var baiduAppId = "20240506002043658";
+                    var baiduAppKey = "MC0zl_gH34nKAZpxXEEd";
+                    var baiduApiUrl = "https://fanyi-api.baidu.com/api/trans/vip/translate?q=" + encodeURIComponent(textToTranslate) + "&from=auto&to=" + languageCode + "&appid=" + baiduAppId + "&salt=123&sign=" + md5(baiduAppId + textToTranslate + "123" + baiduAppKey) + "&callback=handleTranslation";
+
+                    // 创建一个 <script> 标签来发送 JSONP 请求，否则直接访问会出现跨域问题
+                    // 翻译请求不具有危险性，所以百度翻译服务器支持JSONP请求
+                    var script = document.createElement('script');
+                    script.src = baiduApiUrl;
+                    document.body.appendChild(script);
+
+                    count++;
+                } else {
+                    clearInterval(interval);
+                }
+            }, 150); // 时间间隔
+        }
+
+        // 处理翻译结果的回调函数
+        function handleTranslation(data) {
+            var translation = data.trans_result.map(result => result.dst.replace(/\n/g, '')).join('\n');
+
+            // 将翻译结果填充到对应的列
+            var columnIndex = languages.findIndex(lang => lang[1] === data.to);
+            if (columnIndex === -1) {
+                return;
+            }
+
+            var table = document.querySelector('table');
+            var rows = table.querySelectorAll('tr');
+            for (let i = 1; i < rows.length; i++) {
+                let row = rows[i];
+                var cell = row.querySelectorAll('td')[columnIndex];
+                cell.textContent = translation.split('\n')[i - 1];
+            };
+        }
+
+        // MD5函数用于生成百度翻译API所需的签名
+        function md5(string) {
+            return CryptoJS.MD5(string).toString();
+        }
+
+        function showConcatenatedContent() {
+            var includeFirstColumn = document.getElementById('includeFirstColumnCheckbox').checked;
+            var table = document.querySelector('table');
+            var rows = table.querySelectorAll('tr');
+            var concatenatedContent = '';
+
+            // 以\t连接字符串并以\r\n换行
+            for (let i = 1; i < rows.length; i++) {
+                let row = rows[i];
+                var cells = row.querySelectorAll('td');
+                var rowData = [];
+                for (var j = includeFirstColumn ? 0 : 1; j < cells.length; j++) {
+                    rowData.push(cells[j].textContent);
+                }
+                concatenatedContent += rowData.join('\t') + '\r\n';
+            }
+
+            // 弹出框展示拼接结果
+            var confirmConcatenatedContent = confirm("拼接结果如下：\n\n" + concatenatedContent + "\n\n是否复制到粘贴板？");
+            if (confirmConcatenatedContent) {
+                // 复制拼接结果到粘贴板
+                navigator.clipboard.writeText(concatenatedContent)
+                    .then(() => {
+                        alert('已成功复制到粘贴板！');
+                    })
+                    .catch(err => {
+                        console.error('Failed to copy to clipboard: ', err);
+                        alert('复制到粘贴板失败，请手动复制！');
+                    });
+            }
+        }
+    </script>
+</body>
+</html>
