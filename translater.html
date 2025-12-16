@@ -50,8 +50,10 @@
     <h1>文本机翻</h1>
 
     <div class="button-group">
-        <button onclick="showLanguageEditor()">编辑语言列表</button>
-        <button onclick="fillTableFromClipboard()">从粘贴板填充表格</button>
+        <button onclick="showLanguageEditor()">编辑表格列序</button>
+        <button onclick="fillTableFromClipboard()">从粘贴板构造表格</button>
+        <button onclick="addEmptyRow()">增加空行</button>
+        <button onclick="deleteLastRow()">删除最后一行</button>
         <button onclick="translateFirstColumn()">翻译第一列内容</button>
         <button onclick="showConcatenatedContent()">复制表格内容到粘贴板</button>
         <input type="checkbox" id="includeFirstColumnCheckbox">
@@ -59,8 +61,8 @@
     </div>
 
     <div id="languageEditor" style="display: none;">
-        <h3>编辑语言列表</h3>
-        <p>拖拽可以调整顺序，点击X可以删除语言</p>
+        <h3>编辑表格列序</h3>
+        <p>拖拽可以调整顺序，点击X可以删除列</p>
         <div id="languageList"></div>
         <div>
             <select id="languageSelector">
@@ -256,18 +258,45 @@
             }
         }
 
-        // 更新表头
+        // 更新表格
         function updateTableHeaders() {
             const table = document.querySelector('table');
             if (!table) return;
-            
-            const headerRow = table.querySelector('tr');
-            headerRow.innerHTML = '';
-            
-            languages.forEach(function(language) {
-                const th = document.createElement('th');
-                th.textContent = language[0];
-                headerRow.appendChild(th);
+
+            const rows = Array.from(table.querySelectorAll('tr'));
+            if (rows.length === 0) return;
+
+            // 旧语言顺序（从当前表头读）
+            const oldHeaders = Array.from(rows[0].children).map(th => th.textContent);
+
+            // 新语言顺序
+            const newHeaders = languages.map(lang => lang[0]);
+
+            // 建立「新列索引 -> 旧列索引」映射
+            const colMap = newHeaders.map(h => oldHeaders.indexOf(h));
+
+            // 重新构建每一行
+            rows.forEach((row, rowIndex) => {
+                const oldCells = Array.from(row.children);
+                row.innerHTML = '';
+
+                colMap.forEach((oldColIndex, newColIndex) => {
+                    let cell;
+                    if (rowIndex === 0) {
+                        // 表头
+                        cell = document.createElement('th');
+                        cell.textContent = newHeaders[newColIndex];
+                    } else {
+                        cell = document.createElement('td');
+                        cell.contentEditable = 'true';
+                        if (oldColIndex !== -1 && oldCells[oldColIndex]) {
+                            cell.textContent = oldCells[oldColIndex].textContent;
+                        } else {
+                            cell.textContent = '';
+                        }
+                    }
+                    row.appendChild(cell);
+                });
             });
         }
 
@@ -331,6 +360,11 @@
             }
 
             var rows = table.querySelectorAll('tr');
+            if (rows.length <= 1) {
+                alert('表格中没有数据需要翻译！');
+                return;
+            }
+
             for (let i = 1; i < rows.length; i++) {
                 let row = rows[i];
                 var firstCell = row.querySelector('td');
@@ -420,6 +454,46 @@
                         alert('复制到粘贴板失败，请手动复制！');
                     });
             }
+        }
+
+        // 增加空行
+        function addEmptyRow() {
+            let table = document.querySelector('table');
+
+            // 情况 1：表格不存在 → 复用 createEditableTable
+            if (!table) {
+                createEditableTable(['']);
+                return;
+            }
+
+            // 情况 2：表格已存在 → 直接在末尾追加一行
+            const tr = document.createElement('tr');
+
+            languages.forEach(() => {
+                const td = document.createElement('td');
+                td.contentEditable = 'true';
+                td.textContent = '';
+                tr.appendChild(td);
+            });
+
+            table.appendChild(tr);
+        }
+
+        // 删除最后一行
+        function deleteLastRow() {
+            const table = document.querySelector('table');
+            if (!table) {
+                alert('请先创建表格！');
+                return;
+            }
+
+            const rows = table.querySelectorAll('tr');
+            if (rows.length <= 1) {
+                alert('表格中没有数据行可删除！');
+                return;
+            }
+
+            rows[rows.length - 1].remove();
         }
     </script>
 </body>
